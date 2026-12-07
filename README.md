@@ -7,7 +7,7 @@ Stage alerts for the worship team. A MIDI cue from ProPresenter (or a Send butto
 You need Xcode, or just the Command Line Tools (`xcode-select --install`).
 
 ```bash
-cd ~/ClaudeCodeApps/BandTextReminder/OnDeck
+cd ~/ClaudeCodeApps/OnDeck
 chmod +x build.sh
 ./build.sh
 ```
