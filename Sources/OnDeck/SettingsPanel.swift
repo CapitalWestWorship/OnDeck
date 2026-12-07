@@ -1,0 +1,554 @@
+import SwiftUI
+import AppKit
+import UniformTypeIdentifiers
+
+/// Settings pop-out from the top strip (also ⌘,).
+struct SettingsPanel: View {
+    enum Tab: String, CaseIterable, Identifiable {
+        case planningCenter = "Planning Center"
+        case sending = "Sending"
+        case midi = "MIDI"
+        case windows = "Service windows"
+        case phrases = "Phrases"
+        var id: String { rawValue }
+    }
+
+    @EnvironmentObject private var model: AppModel
+    @State private var tab: Tab = .planningCenter
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Picker("", selection: $tab) {
+                ForEach(Tab.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(.horizontal, 20)
+            .padding(.top, 18)
+            .padding(.bottom, 14)
+
+            Rectangle().fill(Theme.rail).frame(height: 1)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    switch tab {
+                    case .planningCenter: PlanningCenterSettings()
+                    case .sending: SendingSettings()
+                    case .midi: MIDISettings()
+                    case .windows: WindowSettings()
+                    case .phrases: PhraseSettings()
+                    }
+                }
+                .padding(20)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            Rectangle().fill(Theme.rail).frame(height: 1)
+            HStack {
+                Button("Export settings…", action: exportSettings)
+                Button("Import settings…", action: importSettings)
+                Spacer()
+                Text("API keys stay on this Mac and aren't exported.")
+                    .font(Theme.body(11.5))
+                    .foregroundStyle(Theme.faint)
+            }
+            .buttonStyle(.borderless)
+            .font(Theme.medium(12.5))
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+        }
+        .frame(width: 620, height: 600)
+        .background(Theme.deck)
+        .environmentObject(model)
+    }
+
+    private func exportSettings() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "On Deck settings.json"
+        if panel.runModal() == .OK, let url = panel.url {
+            do { try ConfigStore.export(model.config, to: url) }
+            catch { model.addLog(.failed, "Settings not exported", detail: error.localizedDescription) }
+        }
+    }
+
+    private func importSettings() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = false
+        if panel.runModal() == .OK, let url = panel.url {
+            do {
+                model.config = try ConfigStore.importConfig(from: url)
+                model.addLog(.info, "Settings imported", detail: url.lastPathComponent)
+                Task { await model.refreshRoster() }
+            } catch {
+                model.addLog(.failed, "Settings not imported", detail: error.localizedDescription)
+            }
+        }
+    }
+}
+
+// MARK: - Shared bits
+
+private struct SettingsSection<Content: View>: View {
+    var title: String
+    var note: String? = nil
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(Theme.condensed(18))
+            if let note {
+                Text(note)
+                    .font(Theme.body(13))
+                    .foregroundStyle(Theme.dim)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            content
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct LabeledField<Content: View>: View {
+    var label: String
+    @ViewBuilder var content: Content
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(label)
+                .font(Theme.medium(13))
+                .foregroundStyle(Theme.dim)
+                .frame(width: 140, alignment: .leading)
+            content
+        }
+    }
+}
+
+/// A text binding that also saves every change right away.
+private func savedAsTyped(_ value: Binding<String>, _ key: Secret) -> Binding<String> {
+    Binding(
+        get: { value.wrappedValue },
+        set: { newValue in
+            value.wrappedValue = newValue
+            Secrets.set(newValue, for: key)
+        })
+}
+
+// MARK: - Planning Center
+
+private struct PlanningCenterSettings: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var appID = ""
+    @State private var secret = ""
+    @State private var working = false
+
+    var body: some View {
+        SettingsSection(title: "Connection",
+                        note: "Create a Personal Access Token at api.planningcenteronline.com/oauth/applications, then paste its Application ID and Secret here. Use an account that can see Services and People.") {
+            LabeledField(label: "Application ID") {
+                TextField("", text: savedAsTyped($appID, .pcoAppID)).textFieldStyle(.roundedBorder)
+            }
+            LabeledField(label: "Secret") {
+                SecureField("", text: savedAsTyped($secret, .pcoSecret)).textFieldStyle(.roundedBorder)
+            }
+            HStack {
+                Button(working ? "Connecting…" : "Connect") {
+                    working = true
+                    Task {
+                        await model.loadServiceTypes()
+                        working = false
+                    }
+                }
+                .buttonStyle(PlainCapsuleButtonStyle(prominent: true))
+                .disabled(working || appID.isEmpty || secret.isEmpty)
+                if model.pcoConnected == true {
+                    Text("Connected").font(Theme.medium(13)).foregroundStyle(Theme.go)
+                } else if model.pcoConnected == false {
+                    Text("Not connected. Check the log for details.").font(Theme.medium(13)).foregroundStyle(Theme.stop)
+                }
+            }
+            Text("Saved as soon as you paste or type, so it's safe to switch windows.")
+                .font(Theme.body(12))
+                .foregroundStyle(Theme.faint)
+        }
+
+        SettingsSection(title: "Service type",
+                        note: "On Deck looks in this service type for the plan whose service time falls inside each service window.") {
+            if model.serviceTypes.isEmpty {
+                Text(model.config.pcoServiceTypeName.isEmpty
+                     ? "Connect first to choose a service type."
+                     : "Using \(model.config.pcoServiceTypeName). Connect again to change it.")
+                    .font(Theme.body(13))
+                    .foregroundStyle(Theme.dim)
+            } else {
+                Picker("", selection: Binding(
+                    get: { model.config.pcoServiceTypeID },
+                    set: { id in
+                        model.config.pcoServiceTypeID = id
+                        model.config.pcoServiceTypeName = model.serviceTypes.first { $0.id == id }?.name ?? ""
+                        Task { await model.refreshRoster() }
+                    })) {
+                    Text("Choose…").tag("")
+                    ForEach(model.serviceTypes) { type in
+                        Text(type.name).tag(type.id)
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 280)
+            }
+        }
+
+        SettingsSection(title: "Demo mode",
+                        note: "Shows a sample roster and logs what would be sent without sending anything. Turn it off once Planning Center and sending are set up.") {
+            Toggle("Use demo mode", isOn: Binding(
+                get: { model.config.demoMode },
+                set: { on in
+                    model.config.demoMode = on
+                    Task { await model.refreshRoster() }
+                }))
+            .toggleStyle(.checkbox)
+        }
+        .onAppear {
+            appID = Secrets.get(.pcoAppID)
+            secret = Secrets.get(.pcoSecret)
+        }
+    }
+}
+
+// MARK: - Sending
+
+private struct SendingSettings: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var twilioToken = ""
+    @State private var telnyxKey = ""
+    @State private var plivoToken = ""
+    @State private var messagesCheck: String?
+
+    var body: some View {
+        SettingsSection(title: "Send via") {
+            Picker("", selection: $model.config.sendMethod) {
+                ForEach(SendMethod.allCases) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.radioGroup)
+            .labelsHidden()
+        }
+
+        if model.config.sendMethod == .iMessage {
+            SettingsSection(title: "iMessage",
+                            note: "Sends from the Messages app on this Mac, signed in with the Apple ID you want texts to come from. iMessage only reaches Apple devices; Android numbers won't receive these.") {
+                HStack {
+                    Button("Check Messages access") {
+                        messagesCheck = "Checking…"
+                        Task {
+                            let problem = await IMessageSender.checkAccess()
+                            messagesCheck = problem ?? "Messages is ready."
+                        }
+                    }
+                    .buttonStyle(PlainCapsuleButtonStyle())
+                    if let messagesCheck {
+                        Text(messagesCheck)
+                            .font(Theme.medium(12.5))
+                            .foregroundStyle(messagesCheck == "Messages is ready." ? Theme.go : Theme.dim)
+                    }
+                }
+            }
+        } else {
+            SettingsSection(title: "SMS provider",
+                            note: "Create the account and buy a number on the provider's website, finish carrier registration there, then paste the keys here.") {
+                LabeledField(label: "Provider") {
+                    Picker("", selection: $model.config.smsProvider) {
+                        ForEach(SMSProvider.allCases) { Text($0.label).tag($0) }
+                    }
+                    .labelsHidden()
+                    .frame(width: 160)
+                }
+                LabeledField(label: "Send from number") {
+                    TextField("+1 555 555 0100", text: $model.config.smsFromNumber).textFieldStyle(.roundedBorder)
+                }
+                switch model.config.smsProvider {
+                case .twilio:
+                    LabeledField(label: "Account SID") {
+                        TextField("AC…", text: $model.config.twilioAccountSID).textFieldStyle(.roundedBorder)
+                    }
+                    LabeledField(label: "Auth Token") {
+                        SecureField("", text: savedAsTyped($twilioToken, .twilioAuthToken)).textFieldStyle(.roundedBorder)
+                    }
+                case .telnyx:
+                    LabeledField(label: "API key") {
+                        SecureField("", text: savedAsTyped($telnyxKey, .telnyxAPIKey)).textFieldStyle(.roundedBorder)
+                    }
+                case .plivo:
+                    LabeledField(label: "Auth ID") {
+                        TextField("", text: $model.config.plivoAuthID).textFieldStyle(.roundedBorder)
+                    }
+                    LabeledField(label: "Auth Token") {
+                        SecureField("", text: savedAsTyped($plivoToken, .plivoAuthToken)).textFieldStyle(.roundedBorder)
+                    }
+                }
+                Text("Everything here saves as you type.")
+                    .font(Theme.body(12))
+                    .foregroundStyle(Theme.faint)
+            }
+        }
+
+        SettingsSection(title: "Test",
+                        note: "Sends a real text to your own number with the method above, even in demo mode.") {
+            HStack {
+                TextField("Your mobile number", text: $model.config.testNumber)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 200)
+                Button(model.isSending ? "Sending…" : "Send test") {
+                    Task { await model.sendTest() }
+                }
+                .buttonStyle(PlainCapsuleButtonStyle())
+                .disabled(model.isSending || model.config.testNumber.isEmpty)
+            }
+        }
+
+        SettingsSection(title: "Pacing",
+                        note: "A short pause between texts keeps a burst from looking like spam.") {
+            Stepper(value: $model.config.sendSpacingMs, in: 0...3000, step: 100) {
+                Text("\(model.config.sendSpacingMs) ms between texts")
+                    .font(Theme.body(13))
+            }
+            .frame(width: 260, alignment: .leading)
+        }
+        .onAppear {
+            twilioToken = Secrets.get(.twilioAuthToken)
+            telnyxKey = Secrets.get(.telnyxAPIKey)
+            plivoToken = Secrets.get(.plivoAuthToken)
+        }
+    }
+}
+
+// MARK: - MIDI
+
+private struct MIDISettings: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        SettingsSection(title: "Listen to",
+                        note: "Cues fire on MIDI note-on messages. In ProPresenter, add a MIDI action to the slide and send to the IAC Driver bus (turn the IAC Driver on in Audio MIDI Setup first).") {
+            Picker("", selection: $model.config.midiSourceName) {
+                Text("Every MIDI source").tag(String?.none)
+                ForEach(model.midiSources, id: \.self) { name in
+                    Text(name).tag(String?.some(name))
+                }
+            }
+            .labelsHidden()
+            .frame(width: 280)
+            if model.midiSources.isEmpty {
+                Text("No MIDI sources found right now.")
+                    .font(Theme.medium(12.5))
+                    .foregroundStyle(Theme.stop)
+            }
+        }
+
+        SettingsSection(title: "Note names",
+                        note: "Apps number octaves differently. Pick the one that matches what ProPresenter shows for note 60, so names here line up.") {
+            Picker("", selection: $model.config.middleCOctave) {
+                Text("Note 60 is C3 (Logic, Ableton)").tag(3)
+                Text("Note 60 is C4").tag(4)
+            }
+            .pickerStyle(.radioGroup)
+            .labelsHidden()
+        }
+
+        SettingsSection(title: "Last note received") {
+            if let last = model.lastMIDI {
+                Text("MIDI note \(last.note) (\(model.noteName(last.note))), channel \(last.channel), from \(last.source) at \(ServiceClock.timeString(last.date))")
+                    .font(Theme.body(14))
+            } else {
+                Text("Nothing yet. Fire a cue in ProPresenter to test the connection.")
+                    .font(Theme.body(13))
+                    .foregroundStyle(Theme.dim)
+            }
+        }
+    }
+}
+
+// MARK: - Service windows
+
+private struct WindowSettings: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        SettingsSection(title: "Every week",
+                        note: "Cues and messages only send while a window is live, and only to people scheduled on the plan whose service time falls inside it.") {
+            ForEach($model.config.windows) { $window in
+                if !window.isOneTime {
+                    windowRow($window)
+                }
+            }
+            Button("Add weekly window") {
+                model.config.windows.append(ServiceWindow(name: "New service", weekday: 1,
+                                                          startMinutes: 9 * 60, endMinutes: 10 * 60 + 30))
+            }
+            .buttonStyle(PlainCapsuleButtonStyle())
+        }
+
+        SettingsSection(title: "One-time services",
+                        note: "For Christmas Eve, Easter, or any special service. They work alongside the weekly windows and only on their date. Cues set to use every window include them automatically; cues set to specific windows need the box checked in their editor.") {
+            ForEach($model.config.windows) { $window in
+                if window.isOneTime {
+                    windowRow($window)
+                }
+            }
+            Button("Add one-time service") {
+                model.config.windows.append(ServiceWindow(name: "Special service", weekday: 1,
+                                                          startMinutes: 16 * 60, endMinutes: 17 * 60 + 30,
+                                                          date: Calendar.current.startOfDay(for: Date())))
+            }
+            .buttonStyle(PlainCapsuleButtonStyle())
+        }
+        .onAppear {
+            // Load service types so each window can pick its own (e.g. a separate Christmas Eve type).
+            if model.serviceTypes.isEmpty, !model.config.demoMode, !Secrets.get(.pcoAppID).isEmpty {
+                Task { await model.loadServiceTypes() }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func windowRow(_ window: Binding<ServiceWindow>) -> some View {
+        let w = window.wrappedValue
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                TextField("Name", text: window.name)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 140)
+                if w.isOneTime {
+                    DatePicker("", selection: Binding(
+                        get: { window.wrappedValue.date ?? Date() },
+                        set: { window.wrappedValue.date = Calendar.current.startOfDay(for: $0) }),
+                               displayedComponents: .date)
+                        .labelsHidden()
+                        .frame(width: 120)
+                } else {
+                    Picker("", selection: window.weekday) {
+                        ForEach(1...7, id: \.self) { day in
+                            Text(ServiceClock.weekdayNames[day - 1]).tag(day)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 120)
+                }
+                DatePicker("", selection: time(window.startMinutes), displayedComponents: .hourAndMinute)
+                    .labelsHidden()
+                Text("to").foregroundStyle(Theme.dim)
+                DatePicker("", selection: time(window.endMinutes), displayedComponents: .hourAndMinute)
+                    .labelsHidden()
+                Button {
+                    remove(w.id)
+                } label: {
+                    Image(systemName: "minus.circle")
+                }
+                .buttonStyle(.borderless)
+                .help("Remove this window")
+            }
+            HStack(spacing: 10) {
+                serviceTypePicker(window)
+                if ServiceClock.isPast(w, now: model.now) {
+                    Text("Already happened. You can remove it.")
+                        .font(Theme.medium(12))
+                        .foregroundStyle(Theme.faint)
+                }
+                if w.endMinutes <= w.startMinutes {
+                    Text("The end time needs to be after the start time.")
+                        .font(Theme.medium(12))
+                        .foregroundStyle(Theme.stop)
+                }
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    @ViewBuilder
+    private func serviceTypePicker(_ window: Binding<ServiceWindow>) -> some View {
+        if !model.serviceTypes.isEmpty {
+            Picker("", selection: Binding(
+                get: { window.wrappedValue.serviceTypeID ?? "" },
+                set: { window.wrappedValue.serviceTypeID = $0.isEmpty ? nil : $0 })) {
+                Text(defaultTypeLabel).tag("")
+                ForEach(model.serviceTypes) { type in
+                    Text(type.name).tag(type.id)
+                }
+            }
+            .labelsHidden()
+            .frame(width: 260)
+            .help("Which Planning Center service type holds this service's plan")
+        } else if let id = window.wrappedValue.serviceTypeID, !id.isEmpty {
+            Text("Uses its own service type. Connect Planning Center to change it.")
+                .font(Theme.body(12))
+                .foregroundStyle(Theme.dim)
+        }
+    }
+
+    private var defaultTypeLabel: String {
+        model.config.pcoServiceTypeName.isEmpty
+            ? "Default service type"
+            : "Default (\(model.config.pcoServiceTypeName))"
+    }
+
+    private func remove(_ id: UUID) {
+        model.config.windows.removeAll { $0.id == id }
+        for i in model.config.cues.indices {
+            model.config.cues[i].windowIDs.removeAll { $0 == id }
+        }
+    }
+
+    private func time(_ minutes: Binding<Int>) -> Binding<Date> {
+        Binding(
+            get: {
+                Calendar.current.date(bySettingHour: minutes.wrappedValue / 60,
+                                      minute: minutes.wrappedValue % 60,
+                                      second: 0, of: Date()) ?? Date()
+            },
+            set: { date in
+                let c = Calendar.current.dateComponents([.hour, .minute], from: date)
+                minutes.wrappedValue = (c.hour ?? 0) * 60 + (c.minute ?? 0)
+            })
+    }
+}
+
+// MARK: - Phrases
+
+private struct PhraseSettings: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var newPhrase = ""
+
+    var body: some View {
+        SettingsSection(title: "Quick phrases",
+                        note: "One-tap messages for the bar at the bottom of the window.") {
+            ForEach(Array(model.config.quickPhrases.enumerated()), id: \.offset) { index, _ in
+                HStack {
+                    TextField("", text: Binding(
+                        get: { index < model.config.quickPhrases.count ? model.config.quickPhrases[index] : "" },
+                        set: { if index < model.config.quickPhrases.count { model.config.quickPhrases[index] = $0 } }))
+                        .textFieldStyle(.roundedBorder)
+                    Button {
+                        if index < model.config.quickPhrases.count { model.config.quickPhrases.remove(at: index) }
+                    } label: {
+                        Image(systemName: "minus.circle")
+                    }
+                    .buttonStyle(.borderless)
+                }
+            }
+            HStack {
+                TextField("New phrase", text: $newPhrase)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit(add)
+                Button("Add", action: add)
+                    .disabled(newPhrase.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        }
+    }
+
+    private func add() {
+        let p = newPhrase.trimmingCharacters(in: .whitespaces)
+        guard !p.isEmpty else { return }
+        model.config.quickPhrases.append(p)
+        newPhrase = ""
+    }
+}

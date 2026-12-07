@@ -1,0 +1,12 @@
+# Build output (recreated by build.sh / swift build)
+.build/
+build/
+*.dmg
+
+# Xcode / SwiftPM user files
+.swiftpm/
+*.xcodeproj/xcuserdata/
+DerivedData/
+
+# Mac clutter
+.DS_Store
