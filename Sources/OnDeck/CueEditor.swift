@@ -120,6 +120,7 @@ struct CueEditor: View {
 
             HStack {
                 Button("Delete cue", role: .destructive) { confirmDelete = true }
+                    .buttonStyle(PlainCapsuleButtonStyle(prominent: true, tint: Theme.stop))
                 Spacer()
                 Button("Cancel") {
                     discard = true

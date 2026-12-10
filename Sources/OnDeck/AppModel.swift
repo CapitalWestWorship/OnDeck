@@ -17,7 +17,12 @@ final class AppModel: ObservableObject {
     }
 
     @Published var config: AppConfig {
-        didSet { ConfigStore.save(config) }
+        didSet {
+            ConfigStore.save(config)
+            if config.midiListenToOtherSources != oldValue.midiListenToOtherSources {
+                midi.setListenToOtherSources(config.midiListenToOtherSources)
+            }
+        }
     }
     @Published private(set) var log: [LogEntry]
     @Published private(set) var roster: Roster?
@@ -28,6 +33,8 @@ final class AppModel: ObservableObject {
     @Published var isPaused = false
 
     @Published private(set) var midiSources: [String] = []
+    /// True when On Deck's own "On Deck" MIDI port is open for other apps to send to.
+    @Published private(set) var midiPortOpen = false
     @Published private(set) var midiError: String?
     @Published private(set) var lastMIDI: MIDIEvent?
     @Published private(set) var firedAt: [UUID: Date] = [:]
@@ -58,7 +65,8 @@ final class AppModel: ObservableObject {
         midi.onSourcesChanged = { [weak self] names in
             Task { @MainActor in self?.midiSources = names }
         }
-        midiError = midi.start()
+        midiError = midi.start(listenToOtherSources: config.midiListenToOtherSources)
+        midiPortOpen = midi.portIsOpen
         midiSources = midi.sourceNames()
 
         ticker = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
@@ -185,7 +193,11 @@ final class AppModel: ObservableObject {
             isLearningMIDI = false
             return
         }
-        if let only = config.midiSourceName, only != source { return }
+        // Notes sent to the On Deck port always count. Other sources only when turned on in Settings.
+        if source != MIDIListener.portSourceLabel {
+            guard config.midiListenToOtherSources else { return }
+            if let only = config.midiSourceName, only != source { return }
+        }
         let matches = config.cues.filter { cue in
             cue.midiNote == note && (cue.midiChannel == nil || cue.midiChannel == channel)
         }

@@ -328,20 +328,37 @@ private struct MIDISettings: View {
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
-        SettingsSection(title: "Listen to",
-                        note: "Cues fire on MIDI note-on messages. In ProPresenter, add a MIDI action to the slide and send to the IAC Driver bus (turn the IAC Driver on in Audio MIDI Setup first).") {
-            Picker("", selection: $model.config.midiSourceName) {
-                Text("Every MIDI source").tag(String?.none)
-                ForEach(model.midiSources, id: \.self) { name in
-                    Text(name).tag(String?.some(name))
-                }
+        SettingsSection(title: "On Deck MIDI port",
+                        note: "On Deck has its own MIDI port called “\(MIDIListener.portName)”. In ProPresenter, add a MIDI action to the slide and choose “\(MIDIListener.portName)” as the output. No IAC Driver setup needed. On Deck must be open for the port to appear.") {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(model.midiPortOpen ? Theme.go : Theme.stop)
+                    .frame(width: 9, height: 9)
+                Text(model.midiPortOpen ? "Port is open: “\(MIDIListener.portName)”" : (model.midiError ?? "The On Deck port couldn't be created."))
+                    .font(Theme.medium(13))
+                    .foregroundStyle(model.midiPortOpen ? Theme.chalk : Theme.stop)
             }
-            .labelsHidden()
-            .frame(width: 280)
-            if model.midiSources.isEmpty {
-                Text("No MIDI sources found right now.")
-                    .font(Theme.medium(12.5))
-                    .foregroundStyle(Theme.stop)
+        }
+
+        SettingsSection(title: "Other MIDI sources",
+                        note: "Off by default, so only notes sent to the On Deck port fire cues. Turn this on to also listen to other MIDI devices on this Mac, such as the IAC Driver or a keyboard.") {
+            Toggle("Also listen to other MIDI sources", isOn: $model.config.midiListenToOtherSources)
+                .toggleStyle(.checkbox)
+                .font(Theme.medium(13))
+            if model.config.midiListenToOtherSources {
+                Picker("", selection: $model.config.midiSourceName) {
+                    Text("Every other MIDI source").tag(String?.none)
+                    ForEach(model.midiSources, id: \.self) { name in
+                        Text(name).tag(String?.some(name))
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 280)
+                if model.midiSources.isEmpty {
+                    Text("No other MIDI sources found right now.")
+                        .font(Theme.medium(12.5))
+                        .foregroundStyle(Theme.dim)
+                }
             }
         }
 

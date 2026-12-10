@@ -75,7 +75,9 @@ struct AppConfig: Codable {
     var plivoAuthID: String = ""
     var pcoServiceTypeID: String = ""
     var pcoServiceTypeName: String = ""
-    /// nil = listen to every MIDI source
+    /// Also listen to other MIDI sources on this Mac, besides On Deck's own "On Deck" port.
+    var midiListenToOtherSources: Bool = false
+    /// When listening to other sources: nil = every source, otherwise just this one.
     var midiSourceName: String?
     var quickPhrases: [String] = [
         "Running about 5 minutes long.",
@@ -117,6 +119,7 @@ struct AppConfig: Codable {
         plivoAuthID = (try? c.decode(String.self, forKey: .plivoAuthID)) ?? d.plivoAuthID
         pcoServiceTypeID = (try? c.decode(String.self, forKey: .pcoServiceTypeID)) ?? d.pcoServiceTypeID
         pcoServiceTypeName = (try? c.decode(String.self, forKey: .pcoServiceTypeName)) ?? d.pcoServiceTypeName
+        midiListenToOtherSources = (try? c.decode(Bool.self, forKey: .midiListenToOtherSources)) ?? d.midiListenToOtherSources
         midiSourceName = try? c.decode(String.self, forKey: .midiSourceName)
         quickPhrases = (try? c.decode([String].self, forKey: .quickPhrases)) ?? d.quickPhrases
         knownTeams = (try? c.decode([String].self, forKey: .knownTeams)) ?? d.knownTeams

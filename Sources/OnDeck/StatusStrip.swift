@@ -113,14 +113,16 @@ struct StatusStrip: View {
     }
 
     private var midiOK: Bool? {
-        if model.midiError != nil { return false }
-        return model.midiSources.isEmpty ? nil : true
+        if model.midiError != nil || !model.midiPortOpen { return false }
+        return true
     }
 
     private var midiHelp: String {
         if let e = model.midiError { return e }
-        if model.midiSources.isEmpty { return "No MIDI sources found. Turn on the IAC Driver in Audio MIDI Setup." }
-        var text = "Listening to: " + model.midiSources.joined(separator: ", ")
+        var text = "Receiving on the “\(MIDIListener.portName)” MIDI port. In ProPresenter, choose “\(MIDIListener.portName)” as the MIDI output."
+        if model.config.midiListenToOtherSources {
+            text += "\nAlso listening to: " + (model.config.midiSourceName ?? (model.midiSources.isEmpty ? "no other sources found" : model.midiSources.joined(separator: ", ")))
+        }
         if let last = model.lastMIDI {
             text += "\nLast note: \(last.note) on channel \(last.channel) at \(ServiceClock.timeString(last.date))"
         }
