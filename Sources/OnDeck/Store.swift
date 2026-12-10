@@ -64,9 +64,6 @@ enum ConfigStore {
 enum Secret: String, CaseIterable {
     case pcoAppID = "planning-center.app-id"
     case pcoSecret = "planning-center.secret"
-    case twilioAuthToken = "twilio.auth-token"
-    case telnyxAPIKey = "telnyx.api-key"
-    case plivoAuthToken = "plivo.auth-token"
 }
 
 enum Secrets {

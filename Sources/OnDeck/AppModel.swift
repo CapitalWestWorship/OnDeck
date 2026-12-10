@@ -341,29 +341,10 @@ final class AppModel: ObservableObject {
         addLog(kind, "\(title) → \(audience) (\(delivered) of \(reachable.count + missing.count)) via \(sender.name)", detail: detailLines.joined(separator: "\n"))
     }
 
-    var senderName: String {
-        switch config.sendMethod {
-        case .iMessage: return "iMessage"
-        case .sms: return config.smsProvider.label
-        }
-    }
+    var senderName: String { config.sendMethod.shortLabel }
 
     private func makeSender() -> MessageSender {
-        switch config.sendMethod {
-        case .iMessage:
-            return IMessageSender()
-        case .sms:
-            switch config.smsProvider {
-            case .twilio:
-                return TwilioSender(accountSID: config.twilioAccountSID.trimmingCharacters(in: .whitespaces),
-                                    authToken: Secrets.get(.twilioAuthToken), from: config.smsFromNumber)
-            case .telnyx:
-                return TelnyxSender(apiKey: Secrets.get(.telnyxAPIKey), from: config.smsFromNumber)
-            case .plivo:
-                return PlivoSender(authID: config.plivoAuthID.trimmingCharacters(in: .whitespaces),
-                                   authToken: Secrets.get(.plivoAuthToken), from: config.smsFromNumber)
-            }
-        }
+        MessagesSender(method: config.sendMethod)
     }
 
     private static func audience(_ teams: [String]) -> String {

@@ -220,75 +220,40 @@ private struct PlanningCenterSettings: View {
 
 private struct SendingSettings: View {
     @EnvironmentObject private var model: AppModel
-    @State private var twilioToken = ""
-    @State private var telnyxKey = ""
-    @State private var plivoToken = ""
     @State private var messagesCheck: String?
 
+    private var isReady: Bool { messagesCheck == "Messages is ready." }
+
     var body: some View {
-        SettingsSection(title: "Send via") {
+        SettingsSection(title: "Send via",
+                        note: "Everything sends from the Messages app on this Mac.") {
             Picker("", selection: $model.config.sendMethod) {
                 ForEach(SendMethod.allCases) { Text($0.label).tag($0) }
             }
             .pickerStyle(.radioGroup)
             .labelsHidden()
+            .onChange(of: model.config.sendMethod) { _ in messagesCheck = nil }
         }
 
-        if model.config.sendMethod == .iMessage {
-            SettingsSection(title: "iMessage",
-                            note: "Sends from the Messages app on this Mac, signed in with the Apple ID you want texts to come from. iMessage only reaches Apple devices; Android numbers won't receive these.") {
-                HStack {
-                    Button("Check Messages access") {
-                        messagesCheck = "Checking…"
-                        Task {
-                            let problem = await IMessageSender.checkAccess()
-                            messagesCheck = problem ?? "Messages is ready."
-                        }
-                    }
-                    .buttonStyle(PlainCapsuleButtonStyle())
-                    if let messagesCheck {
-                        Text(messagesCheck)
-                            .font(Theme.medium(12.5))
-                            .foregroundStyle(messagesCheck == "Messages is ready." ? Theme.go : Theme.dim)
+        SettingsSection(title: model.config.sendMethod == .sms ? "Text messages through an iPhone" : "iMessage",
+                        note: model.config.sendMethod == .sms
+                            ? "Texts go out from an iPhone signed in to the same Apple account as this Mac, so they reach iPhones and Android phones. On the iPhone: Settings → Apps → Messages → Text Message Forwarding → turn on this Mac. Keep the iPhone powered on, charged and connected (Wi-Fi or cellular)."
+                            : "Sends iMessages from the Apple account signed in to Messages on this Mac. iMessage only reaches Apple devices; Android numbers won't receive these. Switch to text messages once an iPhone is linked.") {
+            HStack {
+                Button("Check Messages") {
+                    messagesCheck = "Checking…"
+                    Task {
+                        let problem = await MessagesSender.checkAccess(for: model.config.sendMethod)
+                        messagesCheck = problem ?? "Messages is ready."
                     }
                 }
-            }
-        } else {
-            SettingsSection(title: "SMS provider",
-                            note: "Create the account and buy a number on the provider's website, finish carrier registration there, then paste the keys here.") {
-                LabeledField(label: "Provider") {
-                    Picker("", selection: $model.config.smsProvider) {
-                        ForEach(SMSProvider.allCases) { Text($0.label).tag($0) }
-                    }
-                    .labelsHidden()
-                    .frame(width: 160)
+                .buttonStyle(PlainCapsuleButtonStyle())
+                if let messagesCheck {
+                    Text(messagesCheck)
+                        .font(Theme.medium(12.5))
+                        .foregroundStyle(isReady ? Theme.go : Theme.dim)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                LabeledField(label: "Send from number") {
-                    TextField("+1 555 555 0100", text: $model.config.smsFromNumber).textFieldStyle(.roundedBorder)
-                }
-                switch model.config.smsProvider {
-                case .twilio:
-                    LabeledField(label: "Account SID") {
-                        TextField("AC…", text: $model.config.twilioAccountSID).textFieldStyle(.roundedBorder)
-                    }
-                    LabeledField(label: "Auth Token") {
-                        SecureField("", text: savedAsTyped($twilioToken, .twilioAuthToken)).textFieldStyle(.roundedBorder)
-                    }
-                case .telnyx:
-                    LabeledField(label: "API key") {
-                        SecureField("", text: savedAsTyped($telnyxKey, .telnyxAPIKey)).textFieldStyle(.roundedBorder)
-                    }
-                case .plivo:
-                    LabeledField(label: "Auth ID") {
-                        TextField("", text: $model.config.plivoAuthID).textFieldStyle(.roundedBorder)
-                    }
-                    LabeledField(label: "Auth Token") {
-                        SecureField("", text: savedAsTyped($plivoToken, .plivoAuthToken)).textFieldStyle(.roundedBorder)
-                    }
-                }
-                Text("Everything here saves as you type.")
-                    .font(Theme.body(12))
-                    .foregroundStyle(Theme.faint)
             }
         }
 
@@ -313,11 +278,6 @@ private struct SendingSettings: View {
                     .font(Theme.body(13))
             }
             .frame(width: 260, alignment: .leading)
-        }
-        .onAppear {
-            twilioToken = Secrets.get(.twilioAuthToken)
-            telnyxKey = Secrets.get(.telnyxAPIKey)
-            plivoToken = Secrets.get(.plivoAuthToken)
         }
     }
 }

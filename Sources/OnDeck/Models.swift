@@ -34,32 +34,24 @@ struct Cue: Codable, Identifiable, Hashable {
     var isEnabled = true
 }
 
+/// How On Deck sends through the Messages app on this Mac.
 enum SendMethod: String, Codable, CaseIterable, Identifiable {
+    /// iMessage from the Mac's Apple account. Reaches Apple devices only.
     case iMessage
+    /// Regular text messages, relayed by an iPhone on the same Apple account
+    /// (Text Message Forwarding). Reaches iPhone and Android.
     case sms
     var id: String { rawValue }
     var label: String {
         switch self {
-        case .iMessage: return "iMessage"
-        case .sms: return "Text messages (SMS provider)"
+        case .iMessage: return "iMessage (Apple devices only)"
+        case .sms: return "Text messages through a linked iPhone (everyone)"
         }
     }
     var shortLabel: String {
         switch self {
         case .iMessage: return "iMessage"
-        case .sms: return "SMS"
-        }
-    }
-}
-
-enum SMSProvider: String, Codable, CaseIterable, Identifiable {
-    case twilio, telnyx, plivo
-    var id: String { rawValue }
-    var label: String {
-        switch self {
-        case .twilio: return "Twilio"
-        case .telnyx: return "Telnyx"
-        case .plivo: return "Plivo"
+        case .sms: return "Text (iPhone)"
         }
     }
 }
@@ -69,10 +61,6 @@ struct AppConfig: Codable {
     var cues: [Cue] = AppConfig.starterCues
     var windows: [ServiceWindow] = AppConfig.starterWindows
     var sendMethod: SendMethod = .iMessage
-    var smsProvider: SMSProvider = .twilio
-    var smsFromNumber: String = ""
-    var twilioAccountSID: String = ""
-    var plivoAuthID: String = ""
     var pcoServiceTypeID: String = ""
     var pcoServiceTypeName: String = ""
     /// Also listen to other MIDI sources on this Mac, besides On Deck's own "On Deck" port.
@@ -113,10 +101,6 @@ struct AppConfig: Codable {
         cues = (try? c.decode([Cue].self, forKey: .cues)) ?? d.cues
         windows = (try? c.decode([ServiceWindow].self, forKey: .windows)) ?? d.windows
         sendMethod = (try? c.decode(SendMethod.self, forKey: .sendMethod)) ?? d.sendMethod
-        smsProvider = (try? c.decode(SMSProvider.self, forKey: .smsProvider)) ?? d.smsProvider
-        smsFromNumber = (try? c.decode(String.self, forKey: .smsFromNumber)) ?? d.smsFromNumber
-        twilioAccountSID = (try? c.decode(String.self, forKey: .twilioAccountSID)) ?? d.twilioAccountSID
-        plivoAuthID = (try? c.decode(String.self, forKey: .plivoAuthID)) ?? d.plivoAuthID
         pcoServiceTypeID = (try? c.decode(String.self, forKey: .pcoServiceTypeID)) ?? d.pcoServiceTypeID
         pcoServiceTypeName = (try? c.decode(String.self, forKey: .pcoServiceTypeName)) ?? d.pcoServiceTypeName
         midiListenToOtherSources = (try? c.decode(Bool.self, forKey: .midiListenToOtherSources)) ?? d.midiListenToOtherSources
