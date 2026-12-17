@@ -13,7 +13,7 @@ VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Suppor
 DMG_NAME="OnDeck-$VERSION.dmg"
 DMG="$BUILD_DIR/$DMG_NAME"
 
-echo "▸ Compiling On Deck $VERSION (release)…"
+echo "▸ Compiling On Deck ${VERSION} (release)…"
 if swift build -c release --arch arm64 --arch x86_64 >/dev/null 2>&1; then
   BIN_DIR="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)"
   echo "  Universal build (Apple silicon + Intel)"
@@ -45,7 +45,7 @@ rm -rf "$ICONSET"
 echo "▸ Signing (ad-hoc, for this Mac)…"
 codesign --force --deep --sign - "$APP"
 
-echo "▸ Packaging $DMG_NAME…"
+echo "▸ Packaging ${DMG_NAME}…"
 STAGE="$BUILD_DIR/dmg-stage"
 rm -rf "$STAGE" && mkdir -p "$STAGE"
 cp -R "$APP" "$STAGE/"
