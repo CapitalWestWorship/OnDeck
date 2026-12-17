@@ -77,8 +77,13 @@ struct AppConfig: Codable {
     var testNumber: String = ""
     /// Demo mode uses a sample roster and never actually sends.
     var demoMode: Bool = true
-    /// Pause between individual sends, in milliseconds.
-    var sendSpacingMs: Int = 400
+    /// Fixed pause or a random pause for each text.
+    var pacingMode: PacingMode = .fixed
+    /// Fixed mode: pause between individual sends, in milliseconds.
+    var sendSpacingMs: Int = 1000
+    /// Random mode: each pause is picked between these (inclusive), in milliseconds.
+    var randomSpacingMinMs: Int = 800
+    var randomSpacingMaxMs: Int = 1200
     /// Which octave number note 60 (middle C) is called: 3 (Logic, Ableton) or 4 (others).
     var middleCOctave: Int = 3
 
@@ -109,9 +114,35 @@ struct AppConfig: Codable {
         knownTeams = (try? c.decode([String].self, forKey: .knownTeams)) ?? d.knownTeams
         testNumber = (try? c.decode(String.self, forKey: .testNumber)) ?? d.testNumber
         demoMode = (try? c.decode(Bool.self, forKey: .demoMode)) ?? d.demoMode
+        pacingMode = (try? c.decode(PacingMode.self, forKey: .pacingMode)) ?? d.pacingMode
         sendSpacingMs = (try? c.decode(Int.self, forKey: .sendSpacingMs)) ?? d.sendSpacingMs
+        // Configs saved before pacing modes existed still hold the old 400 ms default; move them to the new one.
+        if !c.contains(.pacingMode) && sendSpacingMs == 400 { sendSpacingMs = d.sendSpacingMs }
+        randomSpacingMinMs = (try? c.decode(Int.self, forKey: .randomSpacingMinMs)) ?? d.randomSpacingMinMs
+        randomSpacingMaxMs = (try? c.decode(Int.self, forKey: .randomSpacingMaxMs)) ?? d.randomSpacingMaxMs
         middleCOctave = (try? c.decode(Int.self, forKey: .middleCOctave)) ?? d.middleCOctave
     }
+}
+
+extension AppConfig {
+    /// The pause to wait after one text before sending the next, in milliseconds.
+    /// Random mode picks a new value every time, so the gaps never repeat in a pattern.
+    func nextSendSpacingMs() -> Int {
+        switch pacingMode {
+        case .fixed:
+            return max(sendSpacingMs, 0)
+        case .random:
+            let low = max(min(randomSpacingMinMs, randomSpacingMaxMs), 0)
+            let high = max(randomSpacingMinMs, randomSpacingMaxMs, 0)
+            return Int.random(in: low...high)
+        }
+    }
+}
+
+enum PacingMode: String, Codable, CaseIterable, Identifiable {
+    case fixed, random
+    var id: String { rawValue }
+    var label: String { self == .fixed ? "Same every time" : "Random range" }
 }
 
 enum ScheduleStatus: String, Codable {

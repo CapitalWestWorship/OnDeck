@@ -325,7 +325,7 @@ final class AppModel: ObservableObject {
                 failures.append("\(person.name): \(error.localizedDescription)")
             }
             if index < reachable.count - 1 {
-                try? await Task.sleep(nanoseconds: UInt64(max(config.sendSpacingMs, 0)) * 1_000_000)
+                try? await Task.sleep(nanoseconds: UInt64(config.nextSendSpacingMs()) * 1_000_000)
             }
         }
 

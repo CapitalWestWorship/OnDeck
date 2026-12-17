@@ -272,12 +272,42 @@ private struct SendingSettings: View {
         }
 
         SettingsSection(title: "Pacing",
-                        note: "A short pause between texts keeps a burst from looking like spam.") {
-            Stepper(value: $model.config.sendSpacingMs, in: 0...3000, step: 100) {
-                Text("\(model.config.sendSpacingMs) ms between texts")
-                    .font(Theme.body(13))
+                        note: model.config.pacingMode == .fixed
+                            ? "A pause between texts keeps a burst from looking like spam. About 1 second matches how fast a person can text."
+                            : "Each pause is picked at random inside this range, so the gaps between texts never form a pattern.") {
+            VStack(alignment: .leading, spacing: 10) {
+                Picker("", selection: $model.config.pacingMode) {
+                    ForEach(PacingMode.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 260)
+
+                if model.config.pacingMode == .fixed {
+                    Stepper(value: $model.config.sendSpacingMs, in: 0...3000, step: 100) {
+                        Text("\(model.config.sendSpacingMs) ms between texts")
+                            .font(Theme.body(13))
+                    }
+                    .frame(width: 260, alignment: .leading)
+                } else {
+                    Stepper(value: $model.config.randomSpacingMinMs, in: 0...3000, step: 50) {
+                        Text("Shortest: \(model.config.randomSpacingMinMs) ms")
+                            .font(Theme.body(13))
+                    }
+                    .frame(width: 260, alignment: .leading)
+                    .onChange(of: model.config.randomSpacingMinMs) { newMin in
+                        if model.config.randomSpacingMaxMs < newMin { model.config.randomSpacingMaxMs = newMin }
+                    }
+                    Stepper(value: $model.config.randomSpacingMaxMs, in: 0...3000, step: 50) {
+                        Text("Longest: \(model.config.randomSpacingMaxMs) ms")
+                            .font(Theme.body(13))
+                    }
+                    .frame(width: 260, alignment: .leading)
+                    .onChange(of: model.config.randomSpacingMaxMs) { newMax in
+                        if model.config.randomSpacingMinMs > newMax { model.config.randomSpacingMinMs = newMax }
+                    }
+                }
             }
-            .frame(width: 260, alignment: .leading)
         }
     }
 }
