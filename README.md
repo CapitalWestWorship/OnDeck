@@ -12,7 +12,7 @@ chmod +x build.sh
 ./build.sh
 ```
 
-This creates `build/On Deck.dmg`. Open it and drag **On Deck** into Applications.
+This creates `build/OnDeck-<version>.dmg` (for example `OnDeck-0.2.0.dmg`), using the version in `Support/Info.plist`. Open it and drag **On Deck** into Applications.
 
 The app is signed for your own Mac only (ad-hoc). If you copy the DMG to another Mac, right-click the app and choose **Open** the first time.
 

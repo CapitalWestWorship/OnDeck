@@ -47,10 +47,13 @@ struct SettingsPanel: View {
             HStack {
                 Button("Export settings…", action: exportSettings)
                 Button("Import settings…", action: importSettings)
-                Spacer()
-                Text("API keys stay on this Mac and aren't exported.")
+                Text("API keys aren't exported.")
                     .font(Theme.body(11.5))
                     .foregroundStyle(Theme.faint)
+                    .help("API keys stay on this Mac and aren't included in exported settings.")
+                Spacer()
+                Button("v\(AppInfo.version) · Latest release") { AppInfo.openLatestRelease() }
+                    .help("Open the newest On Deck release on GitHub")
             }
             .buttonStyle(.borderless)
             .font(Theme.medium(12.5))

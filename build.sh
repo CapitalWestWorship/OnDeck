@@ -1,5 +1,6 @@
 #!/bin/bash
-# Builds "On Deck.app" and "On Deck.dmg" into ./build
+# Builds "On Deck.app" and "OnDeck-<version>.dmg" into ./build
+# The version comes from CFBundleShortVersionString in Support/Info.plist.
 # Needs Xcode or the Xcode Command Line Tools (xcode-select --install).
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -7,9 +8,12 @@ cd "$(dirname "$0")"
 APP_NAME="On Deck"
 BUILD_DIR="build"
 APP="$BUILD_DIR/$APP_NAME.app"
-DMG="$BUILD_DIR/$APP_NAME.dmg"
+VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Support/Info.plist)"
+# No spaces in the file name: GitHub turns spaces in release downloads into dots.
+DMG_NAME="OnDeck-$VERSION.dmg"
+DMG="$BUILD_DIR/$DMG_NAME"
 
-echo "▸ Compiling (release)…"
+echo "▸ Compiling On Deck $VERSION (release)…"
 if swift build -c release --arch arm64 --arch x86_64 >/dev/null 2>&1; then
   BIN_DIR="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)"
   echo "  Universal build (Apple silicon + Intel)"
@@ -41,7 +45,7 @@ rm -rf "$ICONSET"
 echo "▸ Signing (ad-hoc, for this Mac)…"
 codesign --force --deep --sign - "$APP"
 
-echo "▸ Packaging $APP_NAME.dmg…"
+echo "▸ Packaging $DMG_NAME…"
 STAGE="$BUILD_DIR/dmg-stage"
 rm -rf "$STAGE" && mkdir -p "$STAGE"
 cp -R "$APP" "$STAGE/"

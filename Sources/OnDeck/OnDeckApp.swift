@@ -32,6 +32,19 @@ struct OnDeckApp: App {
     }
 }
 
+/// App version and where new versions are published.
+enum AppInfo {
+    /// From Support/Info.plist. Shows "dev" under `swift run`, which has no Info.plist.
+    static var version: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
+    }
+    static let latestReleaseURL = URL(string: "https://github.com/CapitalWestWorship/OnDeck/releases/latest")!
+
+    static func openLatestRelease() {
+        NSWorkspace.shared.open(latestReleaseURL)
+    }
+}
+
 /// Menu item that opens the Settings window (needs a View to reach openWindow).
 struct OpenSettingsMenuItem: View {
     @Environment(\.openWindow) private var openWindow
@@ -46,6 +59,9 @@ struct OnDeckCommands: Commands {
     @ObservedObject var model: AppModel
 
     var body: some Commands {
+        CommandGroup(after: .appInfo) {
+            Button("Latest Release on GitHub…") { AppInfo.openLatestRelease() }
+        }
         CommandGroup(replacing: .appSettings) {
             OpenSettingsMenuItem()
         }
