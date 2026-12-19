@@ -28,34 +28,87 @@ struct CueEditor: View {
             }
 
             field("Message") {
-                TextField("What the team should do", text: $draft.message, axis: .vertical)
-                    .lineLimit(3...6)
-                    .textFieldStyle(.roundedBorder)
+                // Tall enough to show a whole message, wrapping onto new lines.
+                TextEditor(text: $draft.message)
+                    .font(Theme.body(14))
+                    .scrollContentBackground(.hidden)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 6)
+                    .frame(height: 118)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(Theme.deckHigh))
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.rail))
+                    .overlay(alignment: .topLeading) {
+                        if draft.message.isEmpty {
+                            Text("What the team should do")
+                                .font(Theme.body(14))
+                                .foregroundStyle(Theme.faint)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 6)
+                                .allowsHitTesting(false)
+                        }
+                    }
                 Text(lengthNote)
                     .font(Theme.body(12))
                     .foregroundStyle(draft.message.count > 160 ? Theme.standby : Theme.dim)
             }
 
-            field("Send to") {
-                checkboxGrid(items: teamChoices) { team in
-                    Binding(
-                        get: { draft.teams.contains { $0.caseInsensitiveCompare(team) == .orderedSame } },
-                        set: { on in
-                            draft.teams.removeAll { $0.caseInsensitiveCompare(team) == .orderedSame }
-                            if on { draft.teams.append(team) }
-                        })
+            field("Send via") {
+                Picker("", selection: $draft.destination) {
+                    ForEach(Destination.allCases) { Text($0.label).tag($0) }
                 }
-                HStack {
-                    TextField("Add a team name", text: $newTeam)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 180)
-                        .onSubmit(addTeam)
-                    Button("Add", action: addTeam)
-                        .disabled(newTeam.trimmingCharacters(in: .whitespaces).isEmpty)
-                }
-                Text("Leave every team unchecked to reach everyone scheduled on the service.")
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 280)
+                Text(destinationNote)
                     .font(Theme.body(12))
                     .foregroundStyle(Theme.dim)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            field(draft.destination == .onSite ? "OnSite channels" : "Planning Center teams") {
+                if draft.destination == .onSite {
+                    if onSiteChoices.isEmpty {
+                        Text("No OnSite channels yet. Join one in Settings → OnSite.")
+                            .font(Theme.body(13))
+                            .foregroundStyle(Theme.dim)
+                    } else {
+                        checkboxGrid(items: onSiteChoices) { id in
+                            Binding(
+                                get: { draft.onSiteChannelIDs.contains(id) },
+                                set: { on in
+                                    draft.onSiteChannelIDs.removeAll { $0 == id }
+                                    if on { draft.onSiteChannelIDs.append(id) }
+                                })
+                        } label: { id in
+                            onSiteLabel(id)
+                        }
+                    }
+                    if draft.onSiteChannelIDs.isEmpty && !onSiteChoices.isEmpty {
+                        Text("Check at least one channel.")
+                            .font(Theme.body(12))
+                            .foregroundStyle(Theme.stop)
+                    }
+                } else {
+                    checkboxGrid(items: teamChoices) { team in
+                        Binding(
+                            get: { draft.teams.contains { $0.caseInsensitiveCompare(team) == .orderedSame } },
+                            set: { on in
+                                draft.teams.removeAll { $0.caseInsensitiveCompare(team) == .orderedSame }
+                                if on { draft.teams.append(team) }
+                            })
+                    }
+                    HStack {
+                        TextField("Add a team name", text: $newTeam)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 180)
+                            .onSubmit(addTeam)
+                        Button("Add", action: addTeam)
+                            .disabled(newTeam.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                    Text("Leave every team unchecked to reach everyone scheduled on the service.")
+                        .font(Theme.body(12))
+                        .foregroundStyle(Theme.dim)
+                }
             }
 
             field("Live during") {
@@ -161,6 +214,26 @@ struct CueEditor: View {
     }
 
     // MARK: Pieces
+
+    /// Joined OnSite channels, plus any the cue still points at that OnDeck has since left.
+    private var onSiteChoices: [String] {
+        var ids = model.config.onSiteChannels.map(\.id)
+        for id in draft.onSiteChannelIDs where !ids.contains(id) { ids.append(id) }
+        return ids
+    }
+
+    private var destinationNote: String {
+        switch draft.destination {
+        case .iMessage: return "From the Messages app on this Mac to the people scheduled on these teams. Reaches Apple devices only."
+        case .sms: return "Text messages through the linked iPhone to the people scheduled on these teams. Reaches iPhone and Android."
+        case .onSite: return "One post in each checked OnSite channel, and everyone in it gets a notification. Planning Center teams aren't used."
+        }
+    }
+
+    private func onSiteLabel(_ id: String) -> String {
+        guard let channel = model.config.onSiteChannels.first(where: { $0.id == id }) else { return "Removed channel" }
+        return channel.canPost ? channel.name : "\(channel.name) (can't post yet)"
+    }
 
     private var teamChoices: [String] {
         var all = model.config.knownTeams

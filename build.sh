@@ -1,11 +1,11 @@
 #!/bin/bash
-# Builds "On Deck.app" and "OnDeck-<version>.dmg" into ./build
+# Builds "OnDeck.app" and "OnDeck-<version>.dmg" into ./build
 # The version comes from CFBundleShortVersionString in Support/Info.plist.
 # Needs Xcode or the Xcode Command Line Tools (xcode-select --install).
 set -euo pipefail
 cd "$(dirname "$0")"
 
-APP_NAME="On Deck"
+APP_NAME="OnDeck"
 BUILD_DIR="build"
 APP="$BUILD_DIR/$APP_NAME.app"
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Support/Info.plist)"
@@ -13,7 +13,7 @@ VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Suppor
 DMG_NAME="OnDeck-$VERSION.dmg"
 DMG="$BUILD_DIR/$DMG_NAME"
 
-echo "▸ Compiling On Deck ${VERSION} (release)…"
+echo "▸ Compiling OnDeck ${VERSION} (release)…"
 if swift build -c release --arch arm64 --arch x86_64 >/dev/null 2>&1; then
   BIN_DIR="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)"
   echo "  Universal build (Apple silicon + Intel)"
@@ -56,4 +56,4 @@ rm -rf "$STAGE"
 echo ""
 echo "Done:"
 echo "  $(pwd)/$DMG"
-echo "Open the DMG and drag On Deck into Applications."
+echo "Open the DMG and drag OnDeck into Applications."

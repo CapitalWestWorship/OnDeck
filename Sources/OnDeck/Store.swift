@@ -1,6 +1,7 @@
 import Foundation
 
 /// Saves settings and the send log as JSON in ~/Library/Application Support/On Deck/.
+/// (The folder keeps its original name from before the app was renamed OnDeck, so existing settings and keys stay put.)
 enum ConfigStore {
     static var folder: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -64,6 +65,8 @@ enum ConfigStore {
 enum Secret: String, CaseIterable {
     case pcoAppID = "planning-center.app-id"
     case pcoSecret = "planning-center.secret"
+    /// OnDeck's sign-in for OnSite, from joining a channel.
+    case onSiteToken = "onsite.token"
 }
 
 enum Secrets {

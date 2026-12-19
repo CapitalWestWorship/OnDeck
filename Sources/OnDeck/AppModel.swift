@@ -33,7 +33,7 @@ final class AppModel: ObservableObject {
     @Published var isPaused = false
 
     @Published private(set) var midiSources: [String] = []
-    /// True when On Deck's own "On Deck" MIDI port is open for other apps to send to.
+    /// True when OnDeck's own "OnDeck" MIDI port is open for other apps to send to.
     @Published private(set) var midiPortOpen = false
     @Published private(set) var midiError: String?
     @Published private(set) var lastMIDI: MIDIEvent?
@@ -46,6 +46,10 @@ final class AppModel: ObservableObject {
     @Published var pcoConnected: Bool?
     @Published var senderReady: Bool?
     @Published var serviceTypes: [PlanningCenterClient.ServiceType] = []
+    /// Result of the last OnSite sign-in or check, shown in Settings → OnSite.
+    @Published var onSiteStatus: String?
+    /// true = OnSite reachable and signed in, false = last attempt failed, nil = not checked.
+    @Published var onSiteOK: Bool?
 
     // UI routing (menu bar commands open these)
     @Published var showSettings = false
@@ -193,7 +197,7 @@ final class AppModel: ObservableObject {
             isLearningMIDI = false
             return
         }
-        // Notes sent to the On Deck port always count. Other sources only when turned on in Settings.
+        // Notes sent to the OnDeck port always count. Other sources only when turned on in Settings.
         if source != MIDIListener.portSourceLabel {
             guard config.midiListenToOtherSources else { return }
             if let only = config.midiSourceName, only != source { return }
@@ -231,24 +235,39 @@ final class AppModel: ObservableObject {
         }
         firedAt[cue.id] = Date()
 
+        guard let method = cue.destination.sendMethod else {
+            await postToOnSite(cue.message, channelIDs: cue.onSiteChannelIDs, title: cue.name, via: via)
+            return
+        }
         guard let roster = await rosterForLive(live) else {
             addLog(.failed, "\(cue.name) not sent: no roster for \(live.window.name)", detail: rosterError ?? "")
             return
         }
         let people = roster.people(inTeams: cue.teams).uniquePeople()
-        await deliver(cue.message, to: people, title: cue.name, audience: Self.audience(cue.teams), via: via)
+        await deliver(cue.message, to: people, method: method, title: cue.name, audience: Self.audience(cue.teams), via: via)
     }
 
-    /// Custom message from the bar at the bottom. Only reaches people scheduled in the live window.
-    func sendCustom(_ text: String, teams: [String]) async -> Bool {
+    /// Custom message from the bar at the bottom. iMessage/SMS only reach people scheduled in the
+    /// live window; OnSite gets one post in each chosen channel.
+    func sendCustom(_ text: String, via destination: Destination, teams: [String], onSiteChannelIDs: [String]) async -> Bool {
         now = Date()
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !body.isEmpty, !teams.isEmpty else { return false }
-        guard let live = liveOccurrence, let roster = await rosterForLive(live) else {
+        guard !body.isEmpty else { return false }
+        guard let live = liveOccurrence else {
             addLog(.ignored, "Custom message not sent: no service window is live")
             return false
         }
-        await deliver(body, to: roster.people(inTeams: teams).uniquePeople(), title: "Custom message", audience: Self.audience(teams), via: "Message bar")
+        guard let method = destination.sendMethod else {
+            guard !onSiteChannelIDs.isEmpty else { return false }
+            await postToOnSite(body, channelIDs: onSiteChannelIDs, title: "Custom message", via: "Message bar")
+            return true
+        }
+        guard !teams.isEmpty else { return false }
+        guard let roster = await rosterForLive(live) else {
+            addLog(.failed, "Custom message not sent: no roster for \(live.window.name)", detail: rosterError ?? "")
+            return false
+        }
+        await deliver(body, to: roster.people(inTeams: teams).uniquePeople(), method: method, title: "Custom message", audience: Self.audience(teams), via: "Message bar")
         return true
     }
 
@@ -278,16 +297,16 @@ final class AppModel: ObservableObject {
         isSending = true
         defer { isSending = false }
         do {
-            try await makeSender().send("On Deck test: this is how stage alerts will arrive.", to: number)
+            try await makeSender(config.sendMethod).send(testMessage, to: number)
             senderReady = true
-            addLog(.sent, "Test sent to \(number)", detail: "via \(senderName)")
+            addLog(.sent, "Test sent to \(number)", detail: "via \(config.sendMethod.shortLabel)")
         } catch {
             senderReady = false
             addLog(.failed, "Test to \(number) failed", detail: error.localizedDescription)
         }
     }
 
-    private func deliver(_ body: String, to scheduled: [RosterPerson], title: String, audience: String, via: String) async {
+    private func deliver(_ body: String, to scheduled: [RosterPerson], method: SendMethod, title: String, audience: String, via: String) async {
         // One text per phone number, even if someone is listed more than once
         // (two positions, or two people sharing a number).
         let people = scheduled.uniquePeople()
@@ -310,13 +329,13 @@ final class AppModel: ObservableObject {
 
         if config.demoMode {
             detailLines.insert("Would go to: " + reachable.map(\.name).joined(separator: ", "), at: 1)
-            addLog(.demo, "\(title) → \(audience) (\(reachable.count), demo only)", detail: detailLines.joined(separator: "\n"))
+            addLog(.demo, "\(title) → \(audience) (\(reachable.count)) via \(method.shortLabel), demo only", detail: detailLines.joined(separator: "\n"))
             return
         }
 
         isSending = true
         defer { isSending = false }
-        let sender = makeSender()
+        let sender = makeSender(method)
         var failures: [String] = []
         for (index, person) in reachable.enumerated() {
             do {
@@ -341,10 +360,125 @@ final class AppModel: ObservableObject {
         addLog(kind, "\(title) → \(audience) (\(delivered) of \(reachable.count + missing.count)) via \(sender.name)", detail: detailLines.joined(separator: "\n"))
     }
 
-    var senderName: String { config.sendMethod.shortLabel }
+    /// The Messages app (iMessage and SMS) as shown in the status strip.
+    var senderName: String { "Messages" }
 
-    private func makeSender() -> MessageSender {
-        MessagesSender(method: config.sendMethod)
+    static let defaultTestMessage = "OnDeck test: this is how stage alerts will arrive."
+
+    /// What Send test sends: the text from Settings → Sending → Test, or the standard message.
+    var testMessage: String {
+        let custom = config.testMessage.trimmingCharacters(in: .whitespacesAndNewlines)
+        return custom.isEmpty ? Self.defaultTestMessage : custom
+    }
+
+    // MARK: OnSite
+
+    private var onSiteClient: OnSiteClient {
+        OnSiteClient(serverURL: config.onSiteServer, token: Secrets.get(.onSiteToken))
+    }
+
+    var onSiteSignedIn: Bool { !Secrets.get(.onSiteToken).isEmpty }
+
+    /// "Band, Production" for a list of OnSite channel ids.
+    func onSiteNames(_ ids: [String]) -> String {
+        ids.map { id in config.onSiteChannels.first { $0.id == id }?.name ?? "removed channel" }
+            .joined(separator: ", ")
+    }
+
+    /// Joins an OnSite channel as "OnDeck" with an invite link or a channel password.
+    func joinOnSite(inviteText: String, password: String) async -> Bool {
+        let typedInvite = inviteText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pw = password.trimmingCharacters(in: .whitespacesAndNewlines)
+        let invite = OnSiteClient.parseInvite(typedInvite)
+        if !typedInvite.isEmpty && invite == nil {
+            onSiteOK = false
+            onSiteStatus = "That doesn't look like an OnSite invite link. Copy it from the channel's QR code button in OnSite."
+            return false
+        }
+        guard invite != nil || !pw.isEmpty else {
+            onSiteOK = false
+            onSiteStatus = "Paste a channel's invite link or type its password."
+            return false
+        }
+        if let server = invite?.server { config.onSiteServer = server }
+        onSiteStatus = "Joining…"
+        do {
+            let (token, me) = try await onSiteClient.join(invite: invite?.code, password: invite == nil ? pw : nil)
+            Secrets.set(token, for: .onSiteToken)
+            applyOnSite(me)
+            addLog(.info, "OnSite: OnDeck joined a channel", detail: onSiteStatus ?? "")
+            return true
+        } catch {
+            onSiteOK = false
+            onSiteStatus = error.localizedDescription
+            return false
+        }
+    }
+
+    /// Checks that OnSite answers and OnDeck is signed in, and refreshes its channel list.
+    func checkOnSite() async {
+        guard onSiteSignedIn else {
+            onSiteOK = false
+            onSiteStatus = "Not signed in yet. Join a channel above."
+            return
+        }
+        onSiteStatus = "Checking…"
+        do {
+            applyOnSite(try await onSiteClient.me())
+        } catch {
+            onSiteOK = false
+            onSiteStatus = error.localizedDescription
+        }
+    }
+
+    /// Forgets OnDeck's OnSite sign-in on this Mac.
+    func signOutOfOnSite() {
+        Secrets.set("", for: .onSiteToken)
+        config.onSiteChannels = []
+        onSiteOK = nil
+        onSiteStatus = "Signed out on this Mac. To remove OnDeck from OnSite completely, remove “OnDeck” in OnSite's People list."
+    }
+
+    private func applyOnSite(_ me: OnSiteClient.Me) {
+        config.onSiteChannels = me.channels
+        onSiteOK = true
+        let postable = me.channels.filter(\.canPost).count
+        onSiteStatus = "Signed in as \(me.name). Can post in \(postable) of \(me.channels.count) \(me.channels.count == 1 ? "channel" : "channels")."
+    }
+
+    /// One post in each chosen OnSite channel. Everyone in a channel gets a notification.
+    private func postToOnSite(_ body: String, channelIDs: [String], title: String, via: String) async {
+        guard !channelIDs.isEmpty else {
+            addLog(.info, "\(title): no OnSite channels chosen", detail: via)
+            return
+        }
+        let names = channelIDs.map { id in config.onSiteChannels.first { $0.id == id }?.name ?? "removed channel" }
+        let list = names.joined(separator: ", ")
+        if config.demoMode {
+            addLog(.demo, "\(title) → OnSite: \(list) (demo only)", detail: "“\(body)”\n\(via)")
+            return
+        }
+        isSending = true
+        defer { isSending = false }
+        let client = onSiteClient
+        var failures: [String] = []
+        for (id, name) in zip(channelIDs, names) {
+            do {
+                try await client.post(body, to: id)
+            } catch {
+                failures.append("\(name): \(error.localizedDescription)")
+            }
+        }
+        let posted = channelIDs.count - failures.count
+        onSiteOK = posted > 0
+        var lines = ["“\(body)”", via]
+        if !failures.isEmpty { lines.append("Failed: " + failures.joined(separator: "; ")) }
+        let kind: LogEntry.Kind = posted == 0 ? .failed : (failures.isEmpty ? .sent : .partial)
+        addLog(kind, "\(title) → OnSite: \(list) (\(posted) of \(channelIDs.count))", detail: lines.joined(separator: "\n"))
+    }
+
+    private func makeSender(_ method: SendMethod) -> MessageSender {
+        MessagesSender(method: method)
     }
 
     private static func audience(_ teams: [String]) -> String {

@@ -7,6 +7,7 @@ struct SettingsPanel: View {
     enum Tab: String, CaseIterable, Identifiable {
         case planningCenter = "Planning Center"
         case sending = "Sending"
+        case onSite = "OnSite"
         case midi = "MIDI"
         case windows = "Service windows"
         case phrases = "Phrases"
@@ -34,6 +35,7 @@ struct SettingsPanel: View {
                     switch tab {
                     case .planningCenter: PlanningCenterSettings()
                     case .sending: SendingSettings()
+                    case .onSite: OnSiteSettings()
                     case .midi: MIDISettings()
                     case .windows: WindowSettings()
                     case .phrases: PhraseSettings()
@@ -53,7 +55,7 @@ struct SettingsPanel: View {
                     .help("API keys stay on this Mac and aren't included in exported settings.")
                 Spacer()
                 Button("v\(AppInfo.version) · Latest release") { AppInfo.openLatestRelease() }
-                    .help("Open the newest On Deck release on GitHub")
+                    .help("Open the newest OnDeck release on GitHub")
             }
             .buttonStyle(.borderless)
             .font(Theme.medium(12.5))
@@ -68,7 +70,7 @@ struct SettingsPanel: View {
     private func exportSettings() {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.json]
-        panel.nameFieldStringValue = "On Deck settings.json"
+        panel.nameFieldStringValue = "OnDeck settings.json"
         if panel.runModal() == .OK, let url = panel.url {
             do { try ConfigStore.export(model.config, to: url) }
             catch { model.addLog(.failed, "Settings not exported", detail: error.localizedDescription) }
@@ -177,7 +179,7 @@ private struct PlanningCenterSettings: View {
         }
 
         SettingsSection(title: "Service type",
-                        note: "On Deck looks in this service type for the plan whose service time falls inside each service window.") {
+                        note: "OnDeck looks in this service type for the plan whose service time falls inside each service window.") {
             if model.serviceTypes.isEmpty {
                 Text(model.config.pcoServiceTypeName.isEmpty
                      ? "Connect first to choose a service type."
@@ -228,8 +230,8 @@ private struct SendingSettings: View {
     private var isReady: Bool { messagesCheck == "Messages is ready." }
 
     var body: some View {
-        SettingsSection(title: "Send via",
-                        note: "Everything sends from the Messages app on this Mac.") {
+        SettingsSection(title: "Check and test with",
+                        note: "Each cue, and the message bar, chooses iMessage, SMS or OnSite. iMessage and SMS both send from the Messages app on this Mac. Pick which one to check and test here.") {
             Picker("", selection: $model.config.sendMethod) {
                 ForEach(SendMethod.allCases) { Text($0.label).tag($0) }
             }
@@ -262,6 +264,13 @@ private struct SendingSettings: View {
 
         SettingsSection(title: "Test",
                         note: "Sends a real text to your own number with the method above, even in demo mode.") {
+            LabeledField(label: "Test message") {
+                TextField(AppModel.defaultTestMessage, text: $model.config.testMessage)
+                    .textFieldStyle(.roundedBorder)
+            }
+            Text("Leave it empty to send the standard test message.")
+                .font(Theme.body(12))
+                .foregroundStyle(Theme.faint)
             HStack {
                 TextField("Your mobile number", text: $model.config.testNumber)
                     .textFieldStyle(.roundedBorder)
@@ -315,26 +324,125 @@ private struct SendingSettings: View {
     }
 }
 
+// MARK: - OnSite
+
+private struct OnSiteSettings: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var invite = ""
+    @State private var password = ""
+    @State private var working = false
+    @State private var signedIn = false
+
+    private var statusColor: Color {
+        if model.onSiteOK == true { return Theme.go }
+        if model.onSiteOK == false { return Theme.stop }
+        return Theme.dim
+    }
+
+    var body: some View {
+        SettingsSection(title: "OnSite server",
+                        note: "OnSite is the church's on-campus messenger. It only answers on the church network, so this Mac must be on church Wi-Fi (or wired to it). The OnSite server can run on any Mac in the building.") {
+            LabeledField(label: "Address") {
+                TextField("https://onsite.example.org", text: $model.config.onSiteServer)
+                    .textFieldStyle(.roundedBorder)
+            }
+        }
+
+        SettingsSection(title: signedIn ? "Join another channel" : "Sign in as OnDeck",
+                        note: "OnDeck joins OnSite like a phone, under the name “OnDeck”. Paste a channel's invite link (OnSite → the channel → QR code button → copy the link) or type the channel's password. For announcements-only channels, an OnSite admin then right-clicks OnDeck in the channel's People tab and chooses Make Channel Poster.") {
+            LabeledField(label: "Invite link") {
+                TextField("https://…/?join=…", text: $invite)
+                    .textFieldStyle(.roundedBorder)
+            }
+            LabeledField(label: "or channel password") {
+                SecureField("", text: $password)
+                    .textFieldStyle(.roundedBorder)
+            }
+            Button(working ? "Joining…" : "Join channel") {
+                working = true
+                Task {
+                    if await model.joinOnSite(inviteText: invite, password: password) {
+                        invite = ""
+                        password = ""
+                    }
+                    signedIn = model.onSiteSignedIn
+                    working = false
+                }
+            }
+            .buttonStyle(PlainCapsuleButtonStyle(prominent: true))
+            .disabled(working || (invite.trimmingCharacters(in: .whitespaces).isEmpty && password.isEmpty))
+            Text("The sign-in is kept privately on this Mac with the Planning Center keys, and isn't exported.")
+                .font(Theme.body(12))
+                .foregroundStyle(Theme.faint)
+        }
+
+        SettingsSection(title: "Channels",
+                        note: "Cues and the message bar can post in these. Everyone in a channel gets a notification.") {
+            if model.config.onSiteChannels.isEmpty {
+                Text(signedIn ? "No channels. Join one above." : "Not signed in yet.")
+                    .font(Theme.body(13))
+                    .foregroundStyle(Theme.dim)
+            }
+            ForEach(model.config.onSiteChannels) { channel in
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(channel.canPost ? Theme.go : Theme.standby)
+                        .frame(width: 8, height: 8)
+                    Text(channel.name)
+                        .font(Theme.medium(14))
+                    Text(channel.canPost ? "Can post" : "Can't post yet: an OnSite admin needs to make OnDeck a Channel Poster")
+                        .font(Theme.body(12.5))
+                        .foregroundStyle(Theme.dim)
+                }
+            }
+            HStack {
+                Button("Check OnSite") {
+                    Task {
+                        await model.checkOnSite()
+                        signedIn = model.onSiteSignedIn
+                    }
+                }
+                .buttonStyle(PlainCapsuleButtonStyle())
+                .help("Checks that OnSite answers, OnDeck is signed in, and which channels it can post in")
+                if signedIn {
+                    Button("Sign out") {
+                        model.signOutOfOnSite()
+                        signedIn = false
+                    }
+                    .buttonStyle(PlainCapsuleButtonStyle())
+                }
+            }
+            if let status = model.onSiteStatus {
+                Text(status)
+                    .font(Theme.medium(12.5))
+                    .foregroundStyle(statusColor)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .onAppear { signedIn = model.onSiteSignedIn }
+    }
+}
+
 // MARK: - MIDI
 
 private struct MIDISettings: View {
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
-        SettingsSection(title: "On Deck MIDI port",
-                        note: "On Deck has its own MIDI port called “\(MIDIListener.portName)”. In ProPresenter, add a MIDI action to the slide and choose “\(MIDIListener.portName)” as the output. No IAC Driver setup needed. On Deck must be open for the port to appear.") {
+        SettingsSection(title: "OnDeck MIDI port",
+                        note: "OnDeck has its own MIDI port called “\(MIDIListener.portName)”. In ProPresenter, add a MIDI action to the slide and choose “\(MIDIListener.portName)” as the output. No IAC Driver setup needed. OnDeck must be open for the port to appear.") {
             HStack(spacing: 8) {
                 Circle()
                     .fill(model.midiPortOpen ? Theme.go : Theme.stop)
                     .frame(width: 9, height: 9)
-                Text(model.midiPortOpen ? "Port is open: “\(MIDIListener.portName)”" : (model.midiError ?? "The On Deck port couldn't be created."))
+                Text(model.midiPortOpen ? "Port is open: “\(MIDIListener.portName)”" : (model.midiError ?? "The OnDeck port couldn't be created."))
                     .font(Theme.medium(13))
                     .foregroundStyle(model.midiPortOpen ? Theme.chalk : Theme.stop)
             }
         }
 
         SettingsSection(title: "Other MIDI sources",
-                        note: "Off by default, so only notes sent to the On Deck port fire cues. Turn this on to also listen to other MIDI devices on this Mac, such as the IAC Driver or a keyboard.") {
+                        note: "Off by default, so only notes sent to the OnDeck port fire cues. Turn this on to also listen to other MIDI devices on this Mac, such as the IAC Driver or a keyboard.") {
             Toggle("Also listen to other MIDI sources", isOn: $model.config.midiListenToOtherSources)
                 .toggleStyle(.checkbox)
                 .font(Theme.medium(13))

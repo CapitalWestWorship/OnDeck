@@ -88,7 +88,7 @@ struct MessagesSender: MessageSender {
                     let text = String(data: errData, encoding: .utf8)?
                         .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                     if text.contains("-1743") || text.lowercased().contains("not authorized") {
-                        cont.resume(throwing: SendError(message: "On Deck isn't allowed to control Messages. Turn it on in System Settings → Privacy & Security → Automation."))
+                        cont.resume(throwing: SendError(message: "OnDeck isn't allowed to control Messages. Turn it on in System Settings → Privacy & Security → Automation."))
                     } else {
                         cont.resume(throwing: SendError(message: text.isEmpty ? "Messages couldn't send." : text))
                     }

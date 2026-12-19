@@ -3,9 +3,9 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleName</key>
-    <string>On Deck</string>
+    <string>OnDeck</string>
     <key>CFBundleDisplayName</key>
-    <string>On Deck</string>
+    <string>OnDeck</string>
     <key>CFBundleIdentifier</key>
     <string>org.ondeck.stagealerts</string>
     <key>CFBundleExecutable</key>
@@ -13,9 +13,9 @@
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.2.0</string>
+    <string>0.3.0</string>
     <key>CFBundleVersion</key>
-    <string>2</string>
+    <string>3</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
     <key>LSMinimumSystemVersion</key>
@@ -28,7 +28,9 @@
     <true/>
     <key>ATSApplicationFontsPath</key>
     <string>Fonts</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>OnDeck posts stage alerts to OnSite, the church's messenger, on the local network.</string>
     <key>NSAppleEventsUsageDescription</key>
-    <string>On Deck sends stage alerts through the Messages app when "Send via" is set to iMessage.</string>
+    <string>OnDeck sends stage alerts through the Messages app when "Send via" is set to iMessage.</string>
 </dict>
 </plist>

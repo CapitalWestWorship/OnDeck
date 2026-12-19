@@ -1,17 +1,17 @@
 import Foundation
 import CoreMIDI
 
-/// On Deck's MIDI input.
+/// OnDeck's MIDI input.
 ///
-/// It publishes its own virtual MIDI port named "On Deck". Other apps (ProPresenter, a DAW, a
+/// It publishes its own virtual MIDI port named "OnDeck". Other apps (ProPresenter, a DAW, a
 /// lighting desk) see it in their list of MIDI outputs and send to it directly, so nothing has to
 /// be routed through the IAC Driver. Optionally it can also listen to the other MIDI sources on
 /// this Mac (the old behavior), but that's off unless turned on in Settings → MIDI.
 final class MIDIListener {
     /// Name other apps see in their MIDI output list.
-    static let portName = "On Deck"
+    static let portName = "OnDeck"
     /// Name used for the port in the log and "Last note received".
-    static let portSourceLabel = "On Deck port"
+    static let portSourceLabel = "OnDeck port"
 
     /// Called on the main thread: channel (1–16), note, velocity, source name.
     var onNote: ((Int, Int, Int, String) -> Void)?
@@ -25,19 +25,19 @@ final class MIDIListener {
     private var sourceNamesByIndex: [Int: String] = [:]
     private let lock = NSLock()
     private(set) var isRunning = false
-    /// True when the "On Deck" port was created and other apps can send to it.
+    /// True when the "OnDeck" port was created and other apps can send to it.
     private(set) var portIsOpen = false
     /// Whether to also listen to every other MIDI source (IAC Driver, keyboards, …).
     private var listensToOtherSources = false
 
-    /// Remembered so ProPresenter keeps its "On Deck" output selected across relaunches.
+    /// Remembered so ProPresenter keeps its "OnDeck" output selected across relaunches.
     private static let uniqueIDKey = "OnDeckMIDIPortUniqueID"
 
     func start(listenToOtherSources: Bool) -> String? {
         guard !isRunning else { return nil }
         listensToOtherSources = listenToOtherSources
 
-        let clientStatus = MIDIClientCreateWithBlock("On Deck" as CFString, &client) { [weak self] notification in
+        let clientStatus = MIDIClientCreateWithBlock("OnDeck" as CFString, &client) { [weak self] notification in
             if notification.pointee.messageID == .msgSetupChanged {
                 DispatchQueue.main.async { self?.connectOtherSources() }
             }
@@ -54,7 +54,7 @@ final class MIDIListener {
         }
 
         // 2. Input port for listening to other sources (only connected when that's turned on).
-        let portStatus = MIDIInputPortCreateWithBlock(client, "On Deck Listener" as CFString, &inputPort) { [weak self] packetList, refCon in
+        let portStatus = MIDIInputPortCreateWithBlock(client, "OnDeck Listener" as CFString, &inputPort) { [weak self] packetList, refCon in
             guard let self else { return }
             let index = Int(bitPattern: refCon) - 1
             self.lock.lock()
@@ -67,7 +67,7 @@ final class MIDIListener {
         connectOtherSources()
 
         if destStatus != noErr {
-            return "Couldn't create the On Deck MIDI port (error \(destStatus))."
+            return "Couldn't create the OnDeck MIDI port (error \(destStatus))."
         }
         if portStatus != noErr && listenToOtherSources {
             return "Couldn't listen to other MIDI sources (error \(portStatus))."
@@ -82,7 +82,7 @@ final class MIDIListener {
         connectOtherSources()
     }
 
-    /// Every other MIDI source on this Mac (not including On Deck's own port).
+    /// Every other MIDI source on this Mac (not including OnDeck's own port).
     func sourceNames() -> [String] {
         (0..<MIDIGetNumberOfSources()).map { Self.displayName(of: MIDIGetSource($0)) }
     }

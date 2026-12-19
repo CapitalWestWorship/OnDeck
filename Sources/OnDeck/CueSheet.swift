@@ -105,8 +105,7 @@ struct CueRow: View {
                     .lineLimit(3)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 16) {
-                    Label(cue.teams.isEmpty ? "Everyone on the service" : cue.teams.joined(separator: ", "),
-                          systemImage: "person.2")
+                    Label(audienceText, systemImage: cue.destination.symbol)
                     Label(model.windowSummary(for: cue), systemImage: "clock")
                         .foregroundStyle(lamp == .off ? Theme.dim : Theme.standby)
                     if !cue.isEnabled {
@@ -156,8 +155,24 @@ struct CueRow: View {
 
     private var sendTitle: String { "Send now" }
 
+    /// "iMessage · Band, Vocals" / "OnSite · Production"
+    private var audienceText: String {
+        switch cue.destination {
+        case .onSite:
+            return "OnSite · " + (cue.onSiteChannelIDs.isEmpty ? "no channels chosen" : model.onSiteNames(cue.onSiteChannelIDs))
+        case .iMessage, .sms:
+            return cue.destination.label + " · " + (cue.teams.isEmpty ? "Everyone on the service" : cue.teams.joined(separator: ", "))
+        }
+    }
+
     private var confirmTitle: String {
-        let count = model.recipients(for: cue).count
-        return "Send “\(cue.name)” to \(count) \(count == 1 ? "person" : "people")?"
+        switch cue.destination {
+        case .onSite:
+            let count = cue.onSiteChannelIDs.count
+            return "Post “\(cue.name)” in \(count) OnSite \(count == 1 ? "channel" : "channels")?"
+        case .iMessage, .sms:
+            let count = model.recipients(for: cue).count
+            return "Send “\(cue.name)” to \(count) \(count == 1 ? "person" : "people") by \(cue.destination.label)?"
+        }
     }
 }

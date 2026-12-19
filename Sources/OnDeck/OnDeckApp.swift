@@ -2,7 +2,9 @@ import SwiftUI
 import AppKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    /// Closing the window keeps OnDeck running (like OnSite), so the "OnDeck" MIDI port stays open
+    /// and ProPresenter cues still fire. Reopen it from the Dock or the menu bar icon; ⌘Q quits.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 }
 
 @main
@@ -11,7 +13,7 @@ struct OnDeckApp: App {
     @StateObject private var model = AppModel()
 
     var body: some Scene {
-        Window("On Deck", id: "main") {
+        Window("OnDeck", id: "main") {
             ContentView()
                 .environmentObject(model)
                 .preferredColorScheme(.dark)
@@ -22,13 +24,52 @@ struct OnDeckApp: App {
         .commands { OnDeckCommands(model: model) }
 
         // Settings get their own window so it stays open while you copy keys from a browser.
-        Window("On Deck Settings", id: "settings") {
+        Window("OnDeck Settings", id: "settings") {
             SettingsPanel()
                 .environmentObject(model)
                 .preferredColorScheme(.dark)
         }
         .windowResizability(.contentSize)
         .defaultPosition(.center)
+
+        // Menu bar icon: brings the window back after it's closed, and shows whether cues are armed.
+        MenuBarExtra {
+            MenuBarContent(model: model)
+        } label: {
+            Image(systemName: model.isPaused ? "pause.circle" : "music.note.list")
+        }
+    }
+}
+
+/// The menu under OnDeck's menu bar icon.
+struct MenuBarContent: View {
+    @ObservedObject var model: AppModel
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        if let live = model.liveOccurrence {
+            Text(model.isPaused ? "\(live.window.name) is live (cues paused)" : "\(live.window.name) is live")
+        } else if let next = model.currentOccurrence {
+            Text("Next: \(next.window.name) \(ServiceClock.relative(next.start, from: model.now))")
+        } else {
+            Text("No service windows")
+        }
+        if model.config.demoMode {
+            Text("Demo mode: nothing is actually sent")
+        }
+        Divider()
+        Button("Open OnDeck") {
+            openWindow(id: "main")
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        Toggle("Pause MIDI Cues", isOn: $model.isPaused)
+        Button("Settings…") {
+            openWindow(id: "settings")
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        Divider()
+        Button("Quit OnDeck") { NSApp.terminate(nil) }
+            .keyboardShortcut("q")
     }
 }
 
@@ -83,12 +124,6 @@ struct OnDeckCommands: Commands {
                 }))
         }
         CommandMenu("Send") {
-            Picker("Send Via", selection: $model.config.sendMethod) {
-                ForEach(SendMethod.allCases) { method in
-                    Text(method.label).tag(method)
-                }
-            }
-            Divider()
             Button("Send Test Message") { Task { await model.sendTest() } }
                 .keyboardShortcut("t", modifiers: [.command, .shift])
         }

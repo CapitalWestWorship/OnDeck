@@ -37,7 +37,11 @@ struct StatusStrip: View {
                           ok: model.config.demoMode ? nil : model.pcoConnected,
                           help: model.config.demoMode ? "Using a sample roster (demo mode)." : (model.rosterError ?? "Connected."))
                 StatusDot(label: model.senderName, ok: model.senderReady,
-                          help: "Sending via \(model.senderName). Turns green after a successful send or test.")
+                          help: "The Messages app (iMessage and SMS). Turns green after a successful send or test.")
+                if !model.config.onSiteChannels.isEmpty {
+                    StatusDot(label: "OnSite", ok: model.onSiteOK,
+                              help: model.onSiteStatus ?? "Turns green after a successful check or post.")
+                }
             }
 
             Button(model.isPaused ? "Resume cues" : "Pause cues") { model.isPaused.toggle() }
@@ -68,12 +72,12 @@ struct StatusStrip: View {
                 .resizable()
                 .interpolation(.high)
                 .frame(width: 34, height: 34)
-            Text("On Deck")
+            Text("OnDeck")
                 .font(Theme.condensedBold(22))
                 .foregroundStyle(Theme.chalk)
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("On Deck")
+        .accessibilityLabel("OnDeck")
     }
 
     @ViewBuilder

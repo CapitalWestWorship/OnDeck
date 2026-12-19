@@ -1,10 +1,13 @@
 import SwiftUI
 
-/// Bottom bar for typing a one-off message. Teams must be chosen every time.
+/// Bottom bar for typing a one-off message. Choose iMessage, SMS or OnSite, then teams or channels, every time.
 struct MessageBar: View {
     @EnvironmentObject private var model: AppModel
     @State private var text = ""
     @State private var teams: [String] = []
+    @State private var onSite: [String] = []
+    /// iMessage, SMS or OnSite. Remembered between messages; teams and channels are not.
+    @AppStorage("messageBarDestination") private var destination: Destination = .iMessage
     @State private var showTeams = false
     @State private var showPhrases = false
     @State private var confirm = false
@@ -12,7 +15,10 @@ struct MessageBar: View {
     private var isLive: Bool { model.liveOccurrence != nil }
     private var recipients: [RosterPerson] { model.recipients(forTeams: teams) }
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var canSend: Bool { isLive && !teams.isEmpty && !trimmed.isEmpty && !recipients.isEmpty && !model.isSending }
+    private var hasAudience: Bool {
+        destination == .onSite ? !onSite.isEmpty : (!teams.isEmpty && !recipients.isEmpty)
+    }
+    private var canSend: Bool { isLive && hasAudience && !trimmed.isEmpty && !model.isSending }
 
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
@@ -20,7 +26,7 @@ struct MessageBar: View {
                 showTeams.toggle()
             } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: "person.2")
+                    Image(systemName: destination.symbol)
                     Text(teamsLabel).lineLimit(1)
                     Image(systemName: "chevron.up").font(.system(size: 9, weight: .bold))
                 }
@@ -28,7 +34,7 @@ struct MessageBar: View {
             .buttonStyle(PlainCapsuleButtonStyle())
             .disabled(!isLive)
             .popover(isPresented: $showTeams, arrowEdge: .top) {
-                TeamPicker(teams: $teams)
+                TeamPicker(destination: $destination, teams: $teams, onSite: $onSite)
                     .environmentObject(model)
             }
 
@@ -46,7 +52,7 @@ struct MessageBar: View {
             }
 
             TextField(placeholder, text: $text, axis: .vertical)
-                .lineLimit(1...3)
+                .lineLimit(1...6)
                 .textFieldStyle(.plain)
                 .font(Theme.body(15))
                 .padding(.horizontal, 12)
@@ -70,15 +76,17 @@ struct MessageBar: View {
         .padding(.horizontal, 20)
         .padding(.vertical, 14)
         .background(Theme.deck)
-        .confirmationDialog("Send to \(recipients.count) \(recipients.count == 1 ? "person" : "people") on \(teams.joined(separator: ", "))?",
-                            isPresented: $confirm) {
+        .confirmationDialog(confirmTitle, isPresented: $confirm) {
             Button(model.config.demoMode ? "Send (demo)" : "Send") {
                 let body = trimmed
                 let chosen = teams
+                let channels = onSite
+                let via = destination
                 Task {
-                    if await model.sendCustom(body, teams: chosen) {
+                    if await model.sendCustom(body, via: via, teams: chosen, onSiteChannelIDs: channels) {
                         text = ""
                         teams = []
+                        onSite = []
                     }
                 }
             }
@@ -87,20 +95,30 @@ struct MessageBar: View {
             Text(trimmed)
         }
         .onChange(of: model.liveOccurrence?.window.id) { _ in
-            // A new service means a new roster: start the team choice over.
+            // A new service means a new roster: start the choice over.
             teams = []
+            onSite = []
         }
     }
 
     private var teamsLabel: String {
-        if teams.isEmpty { return "Choose teams" }
-        return teams.joined(separator: ", ")
+        if destination == .onSite {
+            return onSite.isEmpty ? "OnSite: choose channels" : "OnSite: " + model.onSiteNames(onSite)
+        }
+        return destination.label + ": " + (teams.isEmpty ? "choose teams" : teams.joined(separator: ", "))
     }
 
     private var sendLabel: String {
-        if !isLive { return "Send" }
-        if teams.isEmpty { return "Send" }
+        if !isLive || !hasAudience { return "Send" }
+        if destination == .onSite { return "Post to \(onSite.count)" }
         return "Send to \(recipients.count)"
+    }
+
+    private var confirmTitle: String {
+        if destination == .onSite {
+            return "Post in OnSite: \(model.onSiteNames(onSite))?"
+        }
+        return "Send by \(destination.label) to \(recipients.count) \(recipients.count == 1 ? "person" : "people") on \(teams.joined(separator: ", "))?"
     }
 
     private var placeholder: String {
@@ -145,53 +163,115 @@ struct MessageBar: View {
     }
 }
 
-/// Checklist of teams on the live service. Required before every custom send.
+/// How to send (iMessage, SMS or OnSite), then the teams or channels. Required before every custom send.
 struct TeamPicker: View {
     @EnvironmentObject private var model: AppModel
+    @Binding var destination: Destination
     @Binding var teams: [String]
+    @Binding var onSite: [String]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Send to")
-                    .font(Theme.strong(13))
-                    .foregroundStyle(Theme.dim)
-                Spacer()
-                Button("All") { teams = model.liveTeams }
-                    .buttonStyle(.borderless)
-                Button("None") { teams = [] }
-                    .buttonStyle(.borderless)
+            Picker("", selection: $destination) {
+                ForEach(Destination.allCases) { Text($0.label).tag($0) }
             }
-            .font(Theme.medium(12.5))
+            .pickerStyle(.segmented)
+            .labelsHidden()
 
-            if model.liveTeams.isEmpty {
-                Text("No teams on this service's plan yet.")
-                    .font(Theme.body(13))
-                    .foregroundStyle(Theme.dim)
+            if destination == .onSite {
+                onSiteList
+            } else {
+                teamList
             }
-            ForEach(model.liveTeams, id: \.self) { team in
-                let count = model.recipients(forTeams: [team]).count
-                Toggle(isOn: Binding(
-                    get: { teams.contains(team) },
-                    set: { on in
-                        teams.removeAll { $0 == team }
-                        if on { teams.append(team) }
-                    })) {
-                    HStack {
-                        Text(team).font(Theme.medium(14))
-                        Spacer()
-                        Text("\(count)").font(Theme.body(12.5)).foregroundStyle(Theme.dim)
-                    }
-                }
-                .toggleStyle(.checkbox)
-            }
-            Text("Only people scheduled on this service, confirmed or pending, get the message.")
-                .font(Theme.body(12))
-                .foregroundStyle(Theme.dim)
-                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(16)
         .frame(width: 280)
         .background(Theme.deck)
+    }
+
+    @ViewBuilder
+    private var teamList: some View {
+        HStack {
+            Text("Teams")
+                .font(Theme.strong(13))
+                .foregroundStyle(Theme.dim)
+            Spacer()
+            Button("All") { teams = model.liveTeams }
+                .buttonStyle(.borderless)
+            Button("None") { teams = [] }
+                .buttonStyle(.borderless)
+        }
+        .font(Theme.medium(12.5))
+
+        if model.liveTeams.isEmpty {
+            Text("No teams on this service's plan yet.")
+                .font(Theme.body(13))
+                .foregroundStyle(Theme.dim)
+        }
+        ForEach(model.liveTeams, id: \.self) { team in
+            let count = model.recipients(forTeams: [team]).count
+            Toggle(isOn: Binding(
+                get: { teams.contains(team) },
+                set: { on in
+                    teams.removeAll { $0 == team }
+                    if on { teams.append(team) }
+                })) {
+                HStack {
+                    Text(team).font(Theme.medium(14))
+                    Spacer()
+                    Text("\(count)").font(Theme.body(12.5)).foregroundStyle(Theme.dim)
+                }
+            }
+            .toggleStyle(.checkbox)
+        }
+        Text(destination == .sms
+             ? "Text messages through the linked iPhone. Only people scheduled on this service, confirmed or pending, get it."
+             : "iMessage reaches Apple devices only. Only people scheduled on this service, confirmed or pending, get it.")
+            .font(Theme.body(12))
+            .foregroundStyle(Theme.dim)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder
+    private var onSiteList: some View {
+        HStack {
+            Text("OnSite channels")
+                .font(Theme.strong(13))
+                .foregroundStyle(Theme.dim)
+            Spacer()
+            Button("All") { onSite = model.config.onSiteChannels.filter(\.canPost).map(\.id) }
+                .buttonStyle(.borderless)
+            Button("None") { onSite = [] }
+                .buttonStyle(.borderless)
+        }
+        .font(Theme.medium(12.5))
+
+        if model.config.onSiteChannels.isEmpty {
+            Text("No OnSite channels yet. Join one in Settings → OnSite.")
+                .font(Theme.body(13))
+                .foregroundStyle(Theme.dim)
+        }
+        ForEach(model.config.onSiteChannels) { channel in
+            Toggle(isOn: Binding(
+                get: { onSite.contains(channel.id) },
+                set: { on in
+                    onSite.removeAll { $0 == channel.id }
+                    if on { onSite.append(channel.id) }
+                })) {
+                HStack {
+                    Text(channel.name).font(Theme.medium(14))
+                    Spacer()
+                    if !channel.canPost {
+                        Text("can't post").font(Theme.body(12.5)).foregroundStyle(Theme.dim)
+                    }
+                }
+            }
+            .toggleStyle(.checkbox)
+            .disabled(!channel.canPost)
+        }
+        Text("One post in each channel, and everyone in it gets a notification.")
+            .font(Theme.body(12))
+            .foregroundStyle(Theme.dim)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
